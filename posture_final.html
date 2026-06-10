@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>AI Posture Health Assistant</title>
+
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+
+  <style>
+    body {
+      text-align: center;
+      font-family: Arial;
+      background: #f5f5f5;
+    }
+
+    canvas {
+      border: 2px solid black;
+      margin-top: 10px;
+    }
+
+    #status {
+      font-size: 32px;
+      font-weight: bold;
+      margin-top: 10px;
+    }
+
+    #score {
+      font-size: 24px;
+      margin-top: 5px;
+    }
+
+    #warning {
+      margin: 10px auto;
+      padding: 10px;
+      width: 340px;
+      font-size: 18px;
+      font-weight: bold;
+      color: white;
+      background: red;
+      border-radius: 10px;
+      display: none;
+      animation: pulse 0.8s infinite;
+    }
+
+    @keyframes pulse {
+      0% { transform: scale(1); }
+      50% { transform: scale(1.1); }
+      100% { transform: scale(1); }
+    }
+  </style>
+</head>
+
+<body>
+
+<h1>AI Posture Health Assistant</h1>
+
+<div id="warning">⚠️ Please correct your posture!</div>
+
+<video class="input_video" style="display:none;"></video>
+<canvas class="output_canvas" width="960" height="720"></canvas>
+
+<div id="status">Loading...</div>
+<div id="score">Score: --</div>
+
+<script>
+
+//////////////////////////////////////////////////////
+// 🔊 SOUND SETUP
+//////////////////////////////////////////////////////
+const goodSound = new Audio("https://actions.google.com/sounds/v1/cartoon/clang_and_wobble.ogg");
+const badSound = new Audio("https://actions.google.com/sounds/v1/alarms/beep_short.ogg");
+
+goodSound.volume = 0.5;
+badSound.volume = 0.6;
+
+let lastState = "";
+let badFrames = 0;
+
+//////////////////////////////////////////////////////
+// ELEMENTS
+//////////////////////////////////////////////////////
+const videoElement = document.querySelector('.input_video');
+const canvasElement = document.querySelector('.output_canvas');
+const canvasCtx = canvasElement.getContext('2d');
+
+const statusText = document.getElementById('status');
+const scoreText = document.getElementById('score');
+const warningBox = document.getElementById('warning');
+
+//////////////////////////////////////////////////////
+// MAIN LOGIC
+//////////////////////////////////////////////////////
+function onResults(results) {
+
+  canvasCtx.save();
+  canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+
+  // ✅ REAL CAMERA VIEW (NOT FLIPPED)
+  canvasCtx.drawImage(
+    results.image,
+    0,
+    0,
+    canvasElement.width,
+    canvasElement.height
+  );
+
+  let score = 100;
+  let currentState = "";
+
+  if (results.poseLandmarks) {
+
+    drawConnectors(canvasCtx, results.poseLandmarks, POSE_CONNECTIONS);
+    drawLandmarks(canvasCtx, results.poseLandmarks);
+
+    const nose = results.poseLandmarks[0];
+    const ls = results.poseLandmarks[11];
+    const rs = results.poseLandmarks[12];
+    const lh = results.poseLandmarks[23];
+    const rh = results.poseLandmarks[24];
+
+    const shoulderMid = (ls.x + rs.x) / 2;
+    const hipMid = (lh.x + rh.x) / 2;
+
+    const headOffset = Math.abs(nose.x - shoulderMid);
+    const bodyLean = Math.abs(shoulderMid - hipMid);
+
+    // Score calculation
+    score -= headOffset * 300;
+    score -= bodyLean * 250;
+
+    // Stability filter
+    if (headOffset > 0.10 || bodyLean > 0.08) {
+      badFrames++;
+    } else {
+      badFrames = Math.max(0, badFrames - 1);
+    }
+
+    // Grade system
+    let grade = "";
+
+    if (score >= 90) {
+      grade = "💚 PERFECT";
+      currentState = "good";
+      statusText.style.color = "green";
+      warningBox.style.display = "none";
+    }
+    else if (score >= 73) {
+      grade = "🟢 GOOD";
+      currentState = "good";
+      statusText.style.color = "green";
+      warningBox.style.display = "none";
+    }
+    else if (score >= 30) {
+      grade = "🟠 BAD";
+      currentState = "bad";
+      statusText.style.color = "orange";
+      warningBox.style.display = "block";
+    }
+    else {
+      grade = "🔴 HORRIBLE";
+      currentState = "bad";
+      statusText.style.color = "red";
+      warningBox.style.display = "block";
+    }
+
+    // 🔊 SOUND (only on change)
+    if (currentState !== lastState) {
+      if (currentState === "good") {
+        goodSound.play();
+      } else {
+        badSound.play();
+      }
+      lastState = currentState;
+    }
+
+    statusText.innerHTML = grade;
+  }
+
+  score = Math.max(0, Math.min(100, Math.round(score)));
+  scoreText.innerHTML = "Score: " + score;
+
+  canvasCtx.restore();
+}
+
+//////////////////////////////////////////////////////
+// MEDIA PIPE SETUP
+//////////////////////////////////////////////////////
+const pose = new Pose({
+  locateFile: (file) =>
+    `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`
+});
+
+pose.setOptions({
+  modelComplexity: 2,
+  smoothLandmarks: true,
+  minDetectionConfidence: 0.6,
+  minTrackingConfidence: 0.6
+});
+
+pose.onResults(onResults);
+
+const camera = new Camera(videoElement, {
+  onFrame: async () => {
+    await pose.send({ image: videoElement });
+  },
+  width: 960,
+  height: 720
+});
+
+camera.start();
+
+</script>
+
+</body>
+</html>
